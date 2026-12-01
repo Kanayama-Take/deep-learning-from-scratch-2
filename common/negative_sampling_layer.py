@@ -52,7 +52,7 @@ class NegativeSamplingLoss:
     def forward(self, h, target):
         batch_size = target.shape[0]
 
-        # 負例サンプリング
+        # 正例サンプリング
         negative_sample = self.sampler.get_negative_sample(target) # (3, 2)の配列
         # Embeddingレイヤにh(0.5)と正例ターゲットを引数にしてスコア算出
         score = self.embed_dot_layers[0].forward(h, target)
@@ -61,15 +61,25 @@ class NegativeSamplingLoss:
         # Embeddingレイヤのスコアと正解ラベルを引数に損失を算出
         loss += self.loss_layers[0].forward(score, correct_label)
 
-        negative_label = np.zeros(batch_size, dtype=np.int32)
-        for i in range(self.sample_size):
 
-            # 正例サンプリング
-            negative_target = negative_sample[:, i] # 全行のi列目（0～5列目）を抜き出す
-            # Embeddingレイヤにh(0.5)と正例ターゲットを引数にしてスコア算出
+        # 負例サンプリング
+        negative_label = np.zeros(batch_size, dtype=np.int32) # [0, 0, 0]
+        for i in range(self.sample_size):
+            # (3, 2)の全行のi列目（0～5列目）を抜き出す
+            negative_target = negative_sample[:, i] 
+            # Embeddingレイヤにh(0.5)と正例ターゲットを引数にして0から2まで繰り返しスコア算出
             score = self.embed_dot_layers[1 + i].forward(h, negative_target)
-            # Embeddingレイヤのスコアと正解ラベルを引数に損失を算出
+            # Embeddingレイヤのスコアと正解ラベルを引数に損失を算出してどんどん足していく
             loss += self.loss_layers[1 + i].forward(score, negative_label)
 
         return loss
 
+    def backward(self, dout=1):
+        dh = 0
+        # loss_layers：（y - t）のSigmoidWithLoss
+        # embed_dot_layers：Embeddingがl0のスコアを受け取る
+        for l0, l1 in zip(self.loss_layers, self.embed_dot_layers):
+            dscore = l0.backward(dout)
+            dh +=l1.backward(dscore) # l0を受け取り該当行の勾配が更新される
+
+        return dh
